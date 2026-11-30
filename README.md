@@ -189,6 +189,12 @@ npm test -- --watchAll=false
 npm run build
 ```
 
+## 🎥 Project Demo
+
+Watch the complete application demo below:
+
+[Video Demo](https://github.com/user-attachments/assets/5b9f5e70-d604-47cb-8537-d9d312bb6a43)
+
 ## Challenges and solutions
 
 - **Untrusted checkout data:** Prices and totals now come from database products, with validation and atomic stock/order persistence.
