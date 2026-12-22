@@ -114,6 +114,27 @@ class MyTokenObtainPairView(TokenObtainPairView):
     serializer_class = MyTokenObtainPairSerializer
 
 
+def _send_activation_email(request, user):
+    uid = urlsafe_base64_encode(force_bytes(user.pk))
+    token = generate_token.make_token(user)
+    activation_path = f"/api/activate/{uid}/{token}/"
+    message = render_to_string('activate_account.html', {
+        'user': user,
+        'activation_url': request.build_absolute_uri(activation_path),
+        'uid': uid,
+        'token': token,
+    })
+    email_message = EmailMessage(
+        subject='Activate your account',
+        body=message,
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        to=[user.email],
+    )
+    email_message.content_subtype = 'html'
+    if not email_message.send(fail_silently=False):
+        raise EmailDeliveryError("provider did not accept the activation email")
+
+
 
 @api_view(['POST'])
 @permission_classes([AllowAny])
@@ -150,45 +171,31 @@ def registerUser(request):
         validate_email(email)
         password_validation.validate_password(password, user=user_candidate)
         with transaction.atomic():
-            if User.objects.filter(email__iexact=email).exists():
+            user = User.objects.filter(email__iexact=email).first()
+            is_retry = user is not None and not user.is_active
+            if user and user.is_active:
                 return Response(
                     {"detail": "An account with this email already exists.", "code": "email_exists"},
                     status=status.HTTP_409_CONFLICT,
                 )
-            if User.objects.filter(username__iexact=username).exists():
-                return Response(
-                    {"detail": "An account with this username already exists.", "code": "username_exists"},
-                    status=status.HTTP_409_CONFLICT,
+            if user is None:
+                if User.objects.filter(username__iexact=username).exists():
+                    return Response(
+                        {"detail": "An account with this username already exists.", "code": "username_exists"},
+                        status=status.HTTP_409_CONFLICT,
+                    )
+                user = User.objects.create_user(
+                    username=username,
+                    email=email,
+                    first_name=first_name,
+                    last_name=last_name,
+                    password=password,
+                    is_active=False,
                 )
-            user = User.objects.create_user(
-                username=username,
-                email=email,
-                first_name=first_name,
-                last_name=last_name,
-                password=password,
-                is_active=False,
-            )
-            uid = urlsafe_base64_encode(force_bytes(user.pk))
-            token = generate_token.make_token(user)
-            activation_path = f"/api/activate/{uid}/{token}/"
-            message = render_to_string('activate_account.html', {
-                'user': user,
-                'activation_url': request.build_absolute_uri(activation_path),
-                'uid': uid,
-                'token': token,
-            })
-            email_message = EmailMessage(
-                subject='Activate your account',
-                body=message,
-                from_email=settings.DEFAULT_FROM_EMAIL,
-                to=[email],
-            )
-            email_message.content_subtype = 'html'
-            if not email_message.send(fail_silently=False):
-                raise EmailDeliveryError("provider rejected request")
+            _send_activation_email(request, user)
         return Response({
             'details': 'Registration successful! Please check your email to activate your account.'
-        }, status=201)
+        }, status=status.HTTP_200_OK if is_retry else status.HTTP_201_CREATED)
     except ValidationError as error:
         return Response({'detail': error.messages}, status=status.HTTP_400_BAD_REQUEST)
     except EmailDeliveryError as error:
@@ -214,12 +221,6 @@ def registerUser(request):
         logger.exception("Unexpected database error during registration.")
         return Response(
             {"detail": "Registration could not be completed. Please try again later."},
-            status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-        )
-    except Exception:
-        logger.exception("Unexpected error during account registration.")
-        return Response(
-            {'detail': 'Registration could not be completed. Please try again later.'},
             status=status.HTTP_500_INTERNAL_SERVER_ERROR,
         )
 

@@ -214,6 +214,73 @@ class CommerceAPITests(TestCase):
         self.assertEqual(send_email.call_args.kwargs["timeout"], (3.05, 10))
         self.assertIn("html", send_email.call_args.kwargs["json"])
 
+    def test_registration_retries_email_for_existing_inactive_account(self):
+        inactive_user = User.objects.create_user(
+            username="new@example.com",
+            email="new@example.com",
+            password="OriginalPass123!",
+            first_name="Original",
+            is_active=False,
+        )
+        rejected_response = Mock(status_code=403)
+        rejected_response.json.return_value = {
+            "name": "validation_error",
+            "message": "Sender is not verified for customer@example.com; key test-resend-key",
+        }
+        success_response = Mock(status_code=200)
+        success_response.json.return_value = {"id": "email-id"}
+        resend_settings = {
+            "EMAIL_BACKEND": "app.email.ResendEmailBackend",
+            "RESEND_API_KEY": "test-resend-key",
+            "DEFAULT_FROM_EMAIL": "noreply@example.com",
+        }
+
+        with override_settings(**resend_settings), patch(
+            "app.email.requests.post", return_value=rejected_response
+        ), self.assertLogs("app.email", level="WARNING") as captured_logs:
+            failed = self.client.post(
+                reverse("register"),
+                self.registration_payload(),
+                format="json",
+            )
+
+        self.assertEqual(failed.status_code, 503)
+        self.assertEqual(User.objects.filter(email="new@example.com").count(), 1)
+        inactive_user.refresh_from_db()
+        self.assertFalse(inactive_user.is_active)
+        self.assertEqual(inactive_user.first_name, "Original")
+
+        safe_log = "\n".join(captured_logs.output)
+        self.assertIn("HTTP 403", safe_log)
+        self.assertIn("validation_error", safe_log)
+        self.assertIn("[redacted-email]", safe_log)
+        self.assertIn("[redacted-key]", safe_log)
+        self.assertNotIn("customer@example.com", safe_log)
+        self.assertNotIn("test-resend-key", safe_log)
+
+        with override_settings(**resend_settings), patch(
+            "app.email.requests.post", return_value=success_response
+        ) as send_email:
+            retried = self.client.post(
+                reverse("register"),
+                self.registration_payload(),
+                format="json",
+            )
+
+        self.assertEqual(retried.status_code, 200)
+        self.assertEqual(User.objects.filter(email="new@example.com").count(), 1)
+        inactive_user.refresh_from_db()
+        self.assertFalse(inactive_user.is_active)
+        self.assertEqual(inactive_user.first_name, "Original")
+        self.assertTrue(send_email.called)
+        request_args = send_email.call_args
+        self.assertEqual(request_args.args[0], "https://api.resend.com/emails")
+        self.assertEqual(
+            request_args.kwargs["headers"]["Authorization"],
+            "Bearer test-resend-key",
+        )
+        self.assertEqual(request_args.kwargs["json"]["to"], ["new@example.com"])
+
     def test_invalid_activation_token_does_not_activate_account(self):
         response = self.client.post(
             reverse("register"),

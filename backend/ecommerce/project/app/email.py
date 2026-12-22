@@ -1,10 +1,14 @@
 import logging
+import re
 
 import requests
 from django.conf import settings
 from django.core.mail.backends.base import BaseEmailBackend
 
 logger = logging.getLogger(__name__)
+EMAIL_PATTERN = re.compile(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}")
+API_KEY_PATTERN = re.compile(r"\bre_[A-Za-z0-9_-]+\b")
+BEARER_PATTERN = re.compile(r"\bBearer\s+\S+", re.IGNORECASE)
 
 
 class EmailDeliveryError(Exception):
@@ -58,8 +62,13 @@ class ResendEmailBackend(BaseEmailBackend):
             self._raise_failure("connection failed", error)
 
         if not 200 <= response.status_code < 300:
-            logger.warning("Resend rejected an email request with HTTP %s.", response.status_code)
-            self._raise_failure("provider rejected request")
+            details = self._safe_error_details(response, api_key)
+            logger.warning(
+                "Resend rejected email delivery with HTTP %s: %s",
+                response.status_code,
+                details,
+            )
+            self._raise_failure(f"Resend returned HTTP {response.status_code}")
 
         try:
             response_data = response.json()
@@ -72,6 +81,31 @@ class ResendEmailBackend(BaseEmailBackend):
             or not response_data["id"].strip()
         ):
             self._raise_failure("provider returned an invalid response")
+
+    @staticmethod
+    def _safe_error_details(response, api_key):
+        try:
+            error_data = response.json()
+        except ValueError:
+            return "provider returned a non-JSON error response"
+
+        if not isinstance(error_data, dict):
+            return "provider returned an unexpected error response"
+
+        code = error_data.get("name") or error_data.get("code")
+        message = error_data.get("message")
+        safe_parts = []
+        if isinstance(code, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", code):
+            safe_code = code.replace(api_key, "[redacted-key]")
+            safe_code = API_KEY_PATTERN.sub("[redacted-key]", safe_code)
+            safe_parts.append(f"code={safe_code}")
+        if isinstance(message, str):
+            safe_message = message.replace(api_key, "[redacted-key]")
+            safe_message = API_KEY_PATTERN.sub("[redacted-key]", safe_message)
+            safe_message = BEARER_PATTERN.sub("Bearer [redacted]", safe_message)
+            safe_message = EMAIL_PATTERN.sub("[redacted-email]", safe_message)
+            safe_parts.append(f"message={safe_message[:240]}")
+        return "; ".join(safe_parts) or "provider returned no safe error details"
 
     def _raise_failure(self, reason, error=None):
         raise EmailDeliveryError(reason) from error
