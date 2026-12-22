@@ -201,8 +201,8 @@ Deployment is configured for a Django API on Render and the React app in `fronte
 | `DEBUG` | `False` |
 | `DATABASE_URL` | Render PostgreSQL **internal** connection URL; do not use SQLite in production. |
 | `ALLOWED_HOSTS` | Optional comma-separated custom backend hostnames. Render's `RENDER_EXTERNAL_HOSTNAME` is added automatically. |
-| `CORS_ALLOWED_ORIGINS` | Exact browser origins, for example `https://<your-vercel-domain>` and any custom frontend domain, comma-separated. |
-| `CSRF_TRUSTED_ORIGINS` | Optional; defaults to `CORS_ALLOWED_ORIGINS`. |
+| `CORS_ALLOWED_ORIGINS` | `https://e-square-ashen.vercel.app` and any additional exact frontend origins, comma-separated. |
+| `CSRF_TRUSTED_ORIGINS` | `https://e-square-ashen.vercel.app` (defaults to `CORS_ALLOWED_ORIGINS`). |
 | `CLOUDINARY_CLOUD_NAME` | Cloudinary account cloud name. |
 | `CLOUDINARY_API_KEY` | Cloudinary API key. |
 | `CLOUDINARY_API_SECRET` | Cloudinary API secret; store only in Render's secret environment settings. |
@@ -244,11 +244,11 @@ Product `ImageField` values in SQLite refer to local files, not embedded image d
 
 1. Import the same repository into Vercel and set **Root Directory** to `frontend/app`.
 2. Keep the detected Create React App framework, build command `npm run build`, and output directory `build` (also specified in `vercel.json`).
-3. Set the Vercel project environment variable `REACT_APP_API_URL` to the Render service's origin, such as `https://<your-render-service>.onrender.com` (no `/api` suffix and no trailing slash). Set it for Production and for Preview only if preview deployments should call the live API.
-4. Add the resulting Vercel production origin to the Render service's `CORS_ALLOWED_ORIGINS` and `CSRF_TRUSTED_ORIGINS`, then redeploy/restart the backend. Redeploy the frontend after changing `REACT_APP_API_URL`; Create React App embeds it at build time.
+3. Set the Vercel project environment variable `REACT_APP_API_URL` to `https://esquare.onrender.com` (no `/api` suffix or trailing slash). Set it for Production and for Preview only if preview deployments should call the live API.
+4. Set the Render service's `CORS_ALLOWED_ORIGINS` and `CSRF_TRUSTED_ORIGINS` to `https://e-square-ashen.vercel.app` (no trailing slash), then redeploy/restart the backend. Redeploy the frontend after changing `REACT_APP_API_URL`; Create React App embeds it at build time.
 5. Verify the Render API at `/api/` and `/api/products/`, and open a nested frontend route directly or refresh it to check the SPA rewrite.
 
-`src/index.js` sets the shared Axios base URL from `REACT_APP_API_URL` and refuses to start a production bundle if it is missing. The existing package.json `proxy` remains development-only. Vercel's `vercel.json` serves the React entry point for client-side routes; it does not proxy API requests or hold backend secrets.
+`src/index.js` sets the shared Axios base URL from `REACT_APP_API_URL` and refuses to start a production bundle if it is missing. API actions append `/api/...`, so the configured base URL is the backend origin. The existing package.json `proxy` remains development-only. Vercel's `vercel.json` serves the React entry point for client-side routes; it does not proxy API requests or hold backend secrets.
 
 ### Troubleshooting
 
