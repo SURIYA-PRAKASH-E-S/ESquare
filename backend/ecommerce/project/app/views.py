@@ -1,6 +1,5 @@
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import logging
-import smtplib
 
 from django.conf import settings
 from django.contrib.auth import get_user_model, password_validation
@@ -18,11 +17,13 @@ from django.views import View
 from PIL import Image as PillowImage, UnidentifiedImageError
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
+from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.permissions import AllowAny, IsAdminUser, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from rest_framework_simplejwt.views import TokenObtainPairView
 
+from .email import EmailDeliveryError
 from .models import Order, OrderItem, Product, ShippingAddress
 from .serializer import OrderSerializer, ProductSerializer, UserSerializer, UserSerializerWithToken
 from .utils import generate_token
@@ -84,7 +85,24 @@ def getProduct(request, pk):
 
 class MyTokenObtainPairSerializer(TokenObtainPairSerializer):
     def validate(self, attrs):
-        data = super().validate(attrs)
+        username_field = User.USERNAME_FIELD
+        username = str(attrs.get(username_field, "")).strip()
+        if "@" in username:
+            username = username.lower()
+        attrs[username_field] = username
+
+        user = User.objects.filter(**{username_field: username}).first()
+        password = attrs.get("password")
+        if user and not user.is_active and isinstance(password, str) and user.check_password(password):
+            raise AuthenticationFailed(
+                "Your account is not activated. Please use the activation link sent to your email."
+            )
+
+        try:
+            data = super().validate(attrs)
+        except AuthenticationFailed as error:
+            raise AuthenticationFailed("Invalid email or password.") from error
+
         serializer = UserSerializerWithToken(self.user).data
         for k, v in serializer.items():
             data[k] = v
@@ -101,32 +119,49 @@ class MyTokenObtainPairView(TokenObtainPairView):
 @permission_classes([AllowAny])
 def registerUser(request):
     data = request.data
-    email = str(data.get('email', '')).strip().lower()
+    email = data.get('email')
     password = data.get('password', '')
-    first_name = str(data.get('fname', '')).strip()
-    last_name = str(data.get('lname', '')).strip()
+    first_name = data.get('fname')
+    last_name = data.get('lname')
 
     if (
-        not first_name
-        or not last_name
+        not isinstance(first_name, str)
+        or not first_name.strip()
+        or not isinstance(last_name, str)
+        or not last_name.strip()
+        or not isinstance(email, str)
+        or not email.strip()
         or len(first_name) > 150
         or len(last_name) > 150
-        or not email
-        or len(email) > 150
         or not isinstance(password, str)
         or not password
     ):
         return _order_input_error("First name, last name, email, and password are required.")
 
-    user_candidate = User(username=email, email=email, first_name=first_name, last_name=last_name)
+    email = email.strip().lower()
+    username = email
+    first_name = first_name.strip()
+    last_name = last_name.strip()
+    if len(email) > 150:
+        return _order_input_error("Enter a valid email address and name.")
+
+    user_candidate = User(username=username, email=email, first_name=first_name, last_name=last_name)
     try:
         validate_email(email)
         password_validation.validate_password(password, user=user_candidate)
         with transaction.atomic():
-            if User.objects.filter(username__iexact=email).exists() or User.objects.filter(email__iexact=email).exists():
-                return _order_input_error("An account with this email already exists.")
+            if User.objects.filter(email__iexact=email).exists():
+                return Response(
+                    {"detail": "An account with this email already exists.", "code": "email_exists"},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            if User.objects.filter(username__iexact=username).exists():
+                return Response(
+                    {"detail": "An account with this username already exists.", "code": "username_exists"},
+                    status=status.HTTP_409_CONFLICT,
+                )
             user = User.objects.create_user(
-                username=email,
+                username=username,
                 email=email,
                 first_name=first_name,
                 last_name=last_name,
@@ -150,16 +185,39 @@ def registerUser(request):
             )
             email_message.content_subtype = 'html'
             if not email_message.send(fail_silently=False):
-                raise RuntimeError("The activation email could not be sent.")
+                raise EmailDeliveryError("provider rejected request")
         return Response({
             'details': 'Registration successful! Please check your email to activate your account.'
         }, status=201)
     except ValidationError as error:
         return Response({'detail': error.messages}, status=status.HTTP_400_BAD_REQUEST)
+    except EmailDeliveryError as error:
+        logger.warning("Activation email delivery failed (%s).", error.reason)
+        return Response(
+            {
+                "detail": "We could not send the activation email. Please try again later.",
+                "code": "email_delivery_failed",
+            },
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
     except IntegrityError:
-        return _order_input_error("An account with this email already exists.")
-    except (OSError, smtplib.SMTPException, RuntimeError):
-        logger.exception("Could not send activation email.")
+        if User.objects.filter(email__iexact=email).exists():
+            return Response(
+                {"detail": "An account with this email already exists.", "code": "email_exists"},
+                status=status.HTTP_409_CONFLICT,
+            )
+        if User.objects.filter(username__iexact=username).exists():
+            return Response(
+                {"detail": "An account with this username already exists.", "code": "username_exists"},
+                status=status.HTTP_409_CONFLICT,
+            )
+        logger.exception("Unexpected database error during registration.")
+        return Response(
+            {"detail": "Registration could not be completed. Please try again later."},
+            status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        )
+    except Exception:
+        logger.exception("Unexpected error during account registration.")
         return Response(
             {'detail': 'Registration could not be completed. Please try again later.'},
             status=status.HTTP_500_INTERNAL_SERVER_ERROR,

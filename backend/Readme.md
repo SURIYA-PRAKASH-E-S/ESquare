@@ -46,8 +46,8 @@ Create a staff account when needed:
 python manage.py createsuperuser
 ```
 
-For activation emails, configure SMTP (`EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USE_TLS`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, and optionally `DEFAULT_FROM_EMAIL`) in the ignored backend `.env`. Without SMTP credentials, local activation messages are printed to the Django console.
+For activation emails, set `RESEND_API_KEY` and `DEFAULT_FROM_EMAIL` in the ignored backend `.env`. Without a Resend API key, local activation messages (including their links) are printed to the Django console. Resend calls use HTTPS with a bounded timeout.
 
 ### Production
 
-Render supplies environment variables directly; it does not use the local `.env`. Set `DEBUG=False`, `SECRET_KEY`, `DATABASE_URL`, exact `CORS_ALLOWED_ORIGINS`, all three Cloudinary variables, and SMTP credentials in Render. The settings enable PostgreSQL SSL and Cloudinary storage in production and reject startup when required production values are missing. See the repository [README](../README.md) for Render build/start commands, Vercel configuration, and safe SQLite data migration instructions.
+Render supplies environment variables directly; it does not use the local `.env`. Set `DEBUG=False`, `SECRET_KEY`, `DATABASE_URL`, exact `CORS_ALLOWED_ORIGINS`, all three Cloudinary variables, `RESEND_API_KEY`, and a Resend-verified `DEFAULT_FROM_EMAIL` in Render. The settings enable PostgreSQL SSL and Cloudinary storage in production and reject startup when required production values are missing; production email never falls back to the console backend. See the repository [README](../README.md) for Render build/start commands, Vercel configuration, and safe SQLite data migration instructions.

@@ -19,88 +19,43 @@ export default function SignupScreen() {
     email: "",
     password: "",
     confirmpassword: "",
-    termsAccepted: null,
+    termsAccepted: false,
   });
 
-  const [FormErrors, setFormErrors] = useState({
-    firstname: "",
-    lastname: "",
-    email: "",
-    password: "",
-    confirmpassword: "",
-    termsAccepted: null,
-  });
+  const emailIsValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(FormValues.email.trim());
+  const FormErrors = {
+    firstname: FormValues.firstname.trim() ? "" : "This field is required.",
+    lastname: FormValues.lastname.trim() ? "" : "This field is required.",
+    email: FormValues.email && !emailIsValid ? "Enter a valid email address." : "",
+    password: FormValues.password && FormValues.password.length < 8
+      ? "Password must be at least 8 characters."
+      : "",
+    confirmpassword: FormValues.confirmpassword && FormValues.password !== FormValues.confirmpassword
+      ? "Passwords do not match."
+      : "",
+  };
 
   const handleChange = (e) => {
     const { name, value, type, checked } = e.target;
     const newValue = type === "checkbox" ? checked : value;
 
-    setFormValues({
-      ...FormValues,
+    setFormValues((previousValues) => ({
+      ...previousValues,
       [name]: newValue,
-    });
-    ValidateField(name, newValue);
+    }));
   };
 
   const getValidationForm = (name) => {
-    if (FormValues[name] === "") return "";
+    if (!FormValues[name]) return "";
     return FormErrors[name] ? "is-invalid" : "is-valid";
-  };
-
-  const ValidateField = (name, value) => {
-    let erromsg = null;
-    switch (name) {
-      case "firstname":
-      case "lastname":
-        if (!value) {
-          erromsg = "This field is required ...";
-        }
-        break;
-
-      case "email":
-        const emailregex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
-        if (!emailregex.test(value)) {
-          erromsg = "Invalid email format ...";
-        }
-        break;
-
-      case "password":
-        const minLength = 6;
-        const passwordregex = /^(?=.*[0-9])(?=.*[a-z])(?=.*[A-Z])(?=.*[_$@ *!])[A-Za-z0-9_$@ *!]{6,}$/;
-
-        if (value.length < minLength || !passwordregex.test(value)) {
-          erromsg =
-            "Password must include at least [1-9][a-z][A-Z][_$@*!..] and minimum length is 6 characters..!!";
-        }
-        break;
-      case "confirmpassword":
-        if (value !== FormValues.password) {
-          erromsg = "Password do not match..!!";
-        }
-        break;
-
-      case "termsAccepted":
-        if (!value) {
-          erromsg = "You must accept terms and conditions...";
-        }
-        break;
-
-      default:
-        break;
-    }
-
-    setFormErrors({
-      ...FormErrors,
-      [name]: erromsg,
-    });
   };
 
   const isFormValid = () => {
     return (
-      Object.values(FormErrors).every((error) => error === null) &&
-      Object.entries(FormValues)
-        .filter(([name]) => name !== "termsAccepted")
-        .every(([, value]) => value !== "") &&
+      FormValues.firstname.trim().length > 0 &&
+      FormValues.lastname.trim().length > 0 &&
+      emailIsValid &&
+      FormValues.password.length >= 8 &&
       FormValues.password === FormValues.confirmpassword &&
       FormValues.termsAccepted
     );
@@ -109,9 +64,13 @@ export default function SignupScreen() {
   const submitHandler = (e) => {
     e.preventDefault();
     dispatch(
-      signup(FormValues.firstname, FormValues.lastname, FormValues.email, FormValues.password)
+      signup(
+        FormValues.firstname.trim(),
+        FormValues.lastname.trim(),
+        FormValues.email.trim().toLowerCase(),
+        FormValues.password
+      )
     );
-    // navigate("/login");
   };
 
   useEffect(() => {
@@ -119,26 +78,6 @@ export default function SignupScreen() {
       setMessage(userInfo.details);
     }
   }, [userInfo]);
-
-
-
-  // const showPassword = () => {
-  //   var x = document.getElementById("pass1");
-  //   var z = document.getElementById("pass2");
-  //   if (x.type === "password" && z.type === "password") {
-  //     x.type = "text";
-  //     z.type = "text";
-  //     setShow(`fa fa-eye`);
-  //   } else {
-  //     x.type = "password";
-  //     z.type = "password";
-  //     setShow(`fa fa-eye-slash`);
-  //   }
-  // }
-
-
-
-
 
 
 
@@ -175,7 +114,7 @@ export default function SignupScreen() {
                     name="firstname"
                     value={FormValues.firstname}
                     onChange={handleChange}
-                    isInvalid={!!FormErrors.firstname}
+                    isInvalid={!!FormValues.firstname && !!FormErrors.firstname}
                     className={getValidationForm("firstname")}
                   ></Form.Control>
                   <Form.Control.Feedback type="invalid">
@@ -191,7 +130,7 @@ export default function SignupScreen() {
                     name="lastname"
                     value={FormValues.lastname}
                     onChange={handleChange}
-                    isInvalid={!!FormErrors.lastname}
+                    isInvalid={!!FormValues.lastname && !!FormErrors.lastname}
                     className={getValidationForm("lastname")}
                   ></Form.Control>
                   <Form.Control.Feedback type="invalid">
@@ -207,7 +146,7 @@ export default function SignupScreen() {
                     name="email"
                     value={FormValues.email}
                     onChange={handleChange}
-                    isInvalid={!!FormErrors.email}
+                    isInvalid={!!FormValues.email && !!FormErrors.email}
                     className={getValidationForm("email")}
                   ></Form.Control>
                   <Form.Control.Feedback type="invalid">
@@ -226,13 +165,11 @@ export default function SignupScreen() {
                       type={showPassword ? "text" : "password"}
                       placeholder="Enter your password"
                       name="password"
+                      minLength={8}
+                      required
                       value={FormValues.password}
                       onChange={handleChange}
                       isInvalid={!!FormErrors.password}
-                      isValid={
-                        FormValues.password.length > 0 &&
-                        !FormErrors.password
-                      }
                     />
 
                     <InputGroup.Text
@@ -262,13 +199,10 @@ export default function SignupScreen() {
                       type={showPassword ? "text" : "password"}
                       placeholder="Enter your confirm password"
                       name="confirmpassword"
+                      required
                       value={FormValues.confirmpassword}
                       onChange={handleChange}
                       isInvalid={!!FormErrors.confirmpassword}
-                      isValid={
-                        FormValues.confirmpassword.length > 0 &&
-                        !FormErrors.confirmpassword
-                      }
                     />
 
                     <InputGroup.Text
@@ -290,6 +224,7 @@ export default function SignupScreen() {
 
                 <Form.Group className="mt-3">
                   <Form.Check
+                    id="termsAccepted"
                     required
                     label="Agree to terms and conditions"
                     feedback="You must agree before submitting."
@@ -301,17 +236,13 @@ export default function SignupScreen() {
                     className={getValidationForm("termsAccepted")}
                   />
                 </Form.Group>
-                <Form.Control.Feedback type="invalid">
-                  {FormErrors.termsAccepted}
-                </Form.Control.Feedback>
-
                 <Button
                   type="submit"
                   className="mt-4 w-100"
                   variant="success"
-                  disabled={!isFormValid()}
+                  disabled={loading || !isFormValid()}
                 >
-                  Create account
+                  {loading ? "Sending activation email..." : "Create account"}
                 </Button>
 
                 <div className="pt-4 text-center">

@@ -15,17 +15,8 @@ export default function LoginScreen() {
   const redirect = redirectTarget && redirectTarget.startsWith("/") && !redirectTarget.startsWith("//")
     ? redirectTarget
     : "/";
-  const [message, setMessage] = useState(null);
-
   const userLogin = useSelector((state) => state.userLogin);
   const { loading, error, userInfo } = userLogin;
-
-
-  const handleClose = () => {
-    setMessage(false);
-  }
-
- 
 
   const [FormValues, setFormValues] = useState({
     email: "",
@@ -39,74 +30,42 @@ export default function LoginScreen() {
 
   const handleChange = (e) => {
     const { name, value } = e.target;
-
-    setFormValues({
-      ...FormValues,
+    setFormValues((previousValues) => ({
+      ...previousValues,
       [name]: value,
-    });
-    ValidateField(name, value);
+    }));
+    if (name === "email") {
+      const emailregex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      setFormErrors((previousErrors) => ({
+        ...previousErrors,
+        email: value && !emailregex.test(value.trim()) ? "Enter a valid email address." : "",
+      }));
+    }
   };
 
   const getValidationForm = (name) => {
-    if (FormValues[name] === "") return "";
+    if (!FormValues[name]) return "";
     return FormErrors[name] ? "is invalid" : "is-valid";
-  };
-
-  const ValidateField = (name, value) => {
-    let erromsg = null;
-    switch (name) {
-
-
-      case "email":
-        const emailregex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
-        if (!emailregex.test(value)) {
-          erromsg = "Invalid email format ...";
-        }
-        break;
-
-      case "password":
-        if (value.length < 6) {
-          erromsg = "Password must be at least 6 characters...";
-        }
-        break;
-
-      default:
-        break;
-    }
-
-    setFormErrors({
-      ...FormErrors,
-      [name]: erromsg,
-    });
-  };
-
-  const clearForm = () => {
-    setFormValues({
-      email: "",
-      password: "",
-
-    });
-
   };
 
   const submitHandler = (e) => {
     e.preventDefault();
     dispatch(
-      login(FormValues.email, FormValues.password)
+      login(FormValues.email.trim().toLowerCase(), FormValues.password)
     );
   };
 
 
   const isFormValid = () => {
     return (
-      Object.values(FormErrors).every((error) => error === null) &&
-      Object.values(FormValues).every((value) => value !== "" && value !== false)
+      FormValues.email.trim().length > 0 &&
+      FormValues.password.length > 0 &&
+      !FormErrors.email
     );
   };
 
    useEffect(() => {
     if (userInfo) {
-      clearForm();
       navigate(redirect);
     }
   }, [userInfo, navigate,redirect]);
@@ -126,13 +85,8 @@ export default function LoginScreen() {
                   <h1 className="h2 mt-2">Sign in to ESquare</h1>
                   <p className="auth-subtitle">Your next great find is just a sign-in away.</p>
                 </div>
-                {message && (
-                  <Message variant="success" onClose={handleClose}>
-                    {message}
-                  </Message>)}
-
                 {error && (
-                  <Message variant="danger" onClose={handleClose}>
+                  <Message variant="danger">
                     {error}
                   </Message>
                 )}
@@ -143,6 +97,7 @@ export default function LoginScreen() {
                     type="email"
                     placeholder="Enter your email"
                     name="email"
+                    required
                     value={FormValues.email}
                     onChange={handleChange}
                     isInvalid={!!FormErrors.email}
@@ -160,14 +115,10 @@ export default function LoginScreen() {
                     type="password"
                     placeholder="Enter your password"
                     name="password"
+                    required
                     value={FormValues.password}
                     onChange={handleChange}
-                    isInvalid={!!FormErrors.password}
-                    className={getValidationForm("password")}
                   ></Form.Control>
-                  <Form.Control.Feedback type="invalid">
-                    {FormErrors.password}
-                  </Form.Control.Feedback>
                 </Form.Group>
 
 
@@ -175,9 +126,9 @@ export default function LoginScreen() {
                   type="submit"
                   className="mt-4 w-100"
                   variant="success"
-                  disabled={!isFormValid()}
+                  disabled={loading || !isFormValid()}
                 >
-                  Sign in
+                  {loading ? "Signing in..." : "Sign in"}
                 </Button>
 
                 <div className="pt-4 text-center">

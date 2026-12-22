@@ -1,6 +1,7 @@
 from io import BytesIO
 from tempfile import TemporaryDirectory
 from decimal import Decimal
+from unittest.mock import Mock, patch
 
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -10,6 +11,7 @@ from django.urls import reverse
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 from PIL import Image
+import requests
 from rest_framework.test import APIClient
 
 from .models import Order, OrderItem, Product
@@ -56,15 +58,18 @@ class CommerceAPITests(TestCase):
             "totalPrice": "0.01",
         }
 
+    def registration_payload(self, email="new@example.com"):
+        return {
+            "fname": "New",
+            "lname": "Customer",
+            "email": email,
+            "password": "SecurePass123!",
+        }
+
     def test_registration_sends_activation_email_and_activates_user(self):
         response = self.client.post(
             reverse("register"),
-            {
-                "fname": "New",
-                "lname": "Customer",
-                "email": "new@example.com",
-                "password": "SecurePass123!",
-            },
+            self.registration_payload(),
             format="json",
         )
 
@@ -72,6 +77,7 @@ class CommerceAPITests(TestCase):
         user = User.objects.get(username="new@example.com")
         self.assertFalse(user.is_active)
         self.assertEqual(len(mail.outbox), 1)
+        self.assertIn("/api/activate/", mail.outbox[0].body)
 
         uid = urlsafe_base64_encode(force_bytes(user.pk))
         token = generate_token.make_token(user)
@@ -79,6 +85,150 @@ class CommerceAPITests(TestCase):
         user.refresh_from_db()
         self.assertEqual(activation.status_code, 200)
         self.assertTrue(user.is_active)
+        login = self.client.post(
+            reverse("token_obtain_pair"),
+            {"username": user.username, "password": "SecurePass123!"},
+            format="json",
+        )
+        self.assertEqual(login.status_code, 200)
+        self.assertIn("token", login.data)
+
+    def test_registration_rejects_duplicate_email_and_username(self):
+        User.objects.create_user(
+            username="different-username",
+            email="duplicate-email@example.com",
+            password="SecurePass123!",
+        )
+        duplicate_email = self.client.post(
+            reverse("register"),
+            self.registration_payload("duplicate-email@example.com"),
+            format="json",
+        )
+        self.assertEqual(duplicate_email.status_code, 409)
+        self.assertEqual(duplicate_email.data["code"], "email_exists")
+
+        User.objects.create_user(
+            username="duplicate-username@example.com",
+            email="different-email@example.com",
+            password="SecurePass123!",
+        )
+        duplicate_username = self.client.post(
+            reverse("register"),
+            self.registration_payload("duplicate-username@example.com"),
+            format="json",
+        )
+        self.assertEqual(duplicate_username.status_code, 409)
+        self.assertEqual(duplicate_username.data["code"], "username_exists")
+
+    @override_settings(CORS_ALLOWED_ORIGINS=["https://e-square-ashen.vercel.app"])
+    def test_registration_errors_include_cors_headers(self):
+        User.objects.create_user(
+            username="existing@example.com",
+            email="existing@example.com",
+            password="SecurePass123!",
+        )
+        response = self.client.post(
+            reverse("register"),
+            self.registration_payload("existing@example.com"),
+            format="json",
+            HTTP_ORIGIN="https://e-square-ashen.vercel.app",
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(
+            response["Access-Control-Allow-Origin"],
+            "https://e-square-ashen.vercel.app",
+        )
+
+    @override_settings(CORS_ALLOWED_ORIGINS=["https://e-square-ashen.vercel.app"])
+    def test_api_cors_preflight_allows_auth_headers_and_supported_methods(self):
+        for method in ("GET", "POST", "PUT", "PATCH", "DELETE"):
+            response = self.client.options(
+                reverse("getProducts"),
+                HTTP_ORIGIN="https://e-square-ashen.vercel.app",
+                HTTP_ACCESS_CONTROL_REQUEST_METHOD=method,
+                HTTP_ACCESS_CONTROL_REQUEST_HEADERS="authorization,content-type",
+            )
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(
+                response["Access-Control-Allow-Origin"],
+                "https://e-square-ashen.vercel.app",
+            )
+            allowed_methods = {
+                value.strip()
+                for value in response["Access-Control-Allow-Methods"].split(",")
+            }
+            self.assertIn(method, allowed_methods)
+            allowed_headers = {
+                value.strip().lower()
+                for value in response["Access-Control-Allow-Headers"].split(",")
+            }
+            self.assertTrue({"authorization", "content-type"} <= allowed_headers)
+
+    def test_registration_email_provider_failure_does_not_create_account(self):
+        provider_response = Mock(status_code=422)
+        with override_settings(
+            EMAIL_BACKEND="app.email.ResendEmailBackend",
+            RESEND_API_KEY="test-resend-key",
+            DEFAULT_FROM_EMAIL="noreply@example.com",
+        ), patch("app.email.requests.post", return_value=provider_response):
+            response = self.client.post(
+                reverse("register"),
+                self.registration_payload(),
+                format="json",
+            )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.data["code"], "email_delivery_failed")
+        self.assertFalse(User.objects.filter(email="new@example.com").exists())
+
+    def test_registration_timeout_rolls_back_and_retry_succeeds(self):
+        provider_response = Mock(status_code=200)
+        provider_response.json.return_value = {"id": "email-id"}
+        with override_settings(
+            EMAIL_BACKEND="app.email.ResendEmailBackend",
+            RESEND_API_KEY="test-resend-key",
+            DEFAULT_FROM_EMAIL="noreply@example.com",
+        ), patch("app.email.requests.post", side_effect=requests.Timeout):
+            failed = self.client.post(
+                reverse("register"),
+                self.registration_payload(),
+                format="json",
+            )
+
+        self.assertEqual(failed.status_code, 503)
+        self.assertFalse(User.objects.filter(email="new@example.com").exists())
+
+        with override_settings(
+            EMAIL_BACKEND="app.email.ResendEmailBackend",
+            RESEND_API_KEY="test-resend-key",
+            DEFAULT_FROM_EMAIL="noreply@example.com",
+        ), patch("app.email.requests.post", return_value=provider_response) as send_email:
+            retried = self.client.post(
+                reverse("register"),
+                self.registration_payload(),
+                format="json",
+            )
+
+        self.assertEqual(retried.status_code, 201)
+        self.assertFalse(User.objects.get(email="new@example.com").is_active)
+        self.assertEqual(send_email.call_args.kwargs["timeout"], (3.05, 10))
+        self.assertIn("html", send_email.call_args.kwargs["json"])
+
+    def test_invalid_activation_token_does_not_activate_account(self):
+        response = self.client.post(
+            reverse("register"),
+            self.registration_payload(),
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201)
+        user = User.objects.get(email="new@example.com")
+        uid = urlsafe_base64_encode(force_bytes(user.pk))
+        token = generate_token.make_token(user) + "invalid"
+
+        activation = self.client.get(reverse("activate", kwargs={"uidb64": uid, "token": token}))
+        user.refresh_from_db()
+        self.assertEqual(activation.status_code, 200)
+        self.assertFalse(user.is_active)
 
     def test_jwt_login_and_invalid_authentication(self):
         login = self.client.post(
@@ -88,6 +238,28 @@ class CommerceAPITests(TestCase):
         )
         self.assertEqual(login.status_code, 200)
         self.assertIn("token", login.data)
+
+        invalid_login = self.client.post(
+            reverse("token_obtain_pair"),
+            {"username": self.customer.username, "password": "wrong-password"},
+            format="json",
+        )
+        self.assertEqual(invalid_login.status_code, 401)
+        self.assertEqual(invalid_login.data["detail"], "Invalid email or password.")
+
+        inactive = User.objects.create_user(
+            username="inactive@example.com",
+            email="inactive@example.com",
+            password="SecurePass123!",
+            is_active=False,
+        )
+        inactive_login = self.client.post(
+            reverse("token_obtain_pair"),
+            {"username": inactive.username, "password": "SecurePass123!"},
+            format="json",
+        )
+        self.assertEqual(inactive_login.status_code, 401)
+        self.assertIn("not activated", str(inactive_login.data["detail"]))
 
         self.client.credentials(HTTP_AUTHORIZATION="Bearer invalid-token")
         denied = self.client.get(reverse("myorders"))
@@ -218,7 +390,15 @@ class CommerceAPITests(TestCase):
 
         self.client.force_authenticate(self.admin)
         with TemporaryDirectory() as media_root:
-            with override_settings(MEDIA_ROOT=media_root):
+            with override_settings(
+                MEDIA_ROOT=media_root,
+                STORAGES={
+                    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+                    "staticfiles": {
+                        "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"
+                    },
+                },
+            ):
                 response = self.client.post(
                     reverse("image-upload"),
                     {"product_id": self.product._id, "image": uploaded_file},

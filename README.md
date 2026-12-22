@@ -75,7 +75,7 @@ flowchart LR
   API --> Auth[Django users and Simple JWT]
   API --> DB[(SQLite)]
   API --> Media[Product media files]
-  API --> Mail[SMTP or console email backend]
+  API --> Mail[Resend API or local console email]
 ```
 
 ### Database structure
@@ -138,20 +138,9 @@ python manage.py runserver
 
 The existing SQLite database is `backend\ecommerce\project\db.sqlite3`. Back it up before applying schema changes; do not delete or reset it. Run migrations without deleting the database or resetting migration history.
 
-Local settings are loaded from the ignored `backend/.env` file. It contains a generated local `SECRET_KEY`, `DEBUG=True`, and localhost host/CORS origins; leaving `DATABASE_URL` unset uses the existing SQLite database. Django also accepts the legacy `DJANGO_SECRET_KEY` and `DJANGO_DEBUG` variables. Do not replace a key after issuing JWTs: tokens signed with a previous key become invalid. Without SMTP credentials, Django prints activation messages to the backend console. To send real local activation email, add SMTP values to `backend/.env`; alternatively, export them in the current terminal:
+Local settings are loaded from the ignored `backend/.env` file. It contains a generated local `SECRET_KEY`, `DEBUG=True`, and localhost host/CORS origins; leaving `DATABASE_URL` unset uses the existing SQLite database. Django also accepts the legacy `DJANGO_SECRET_KEY` and `DJANGO_DEBUG` variables. Do not replace a key after issuing JWTs: tokens signed with a previous key become invalid. Without `RESEND_API_KEY`, Django prints activation messages to the backend console, including the activation link. To use Resend locally, add `RESEND_API_KEY` and `DEFAULT_FROM_EMAIL` to `backend/.env`.
 
-```powershell
-$env:DJANGO_DEBUG = "True"
-$env:DJANGO_ALLOWED_HOSTS = "localhost,127.0.0.1"
-$env:CORS_ALLOWED_ORIGINS = "http://localhost:3000"
-$env:EMAIL_HOST = "smtp.gmail.com"
-$env:EMAIL_PORT = "587"
-$env:EMAIL_USE_TLS = "True"
-$env:EMAIL_HOST_USER = "<SMTP account>"
-$env:EMAIL_HOST_PASSWORD = "<SMTP app password>"
-```
-
-Set `SECRET_KEY` to a new, private random value for deployments. Set `DEBUG=False`, `ALLOWED_HOSTS`, and `CORS_ALLOWED_ORIGINS` for the deployment. Never commit secrets or place them in frontend configuration. Rotate any SMTP credential or Django key that was previously committed to source control.
+Set `SECRET_KEY` to a new, private random value for deployments. Set `DEBUG=False`, `ALLOWED_HOSTS`, and `CORS_ALLOWED_ORIGINS` for the deployment. Never commit secrets or place them in frontend configuration. Rotate any email-provider credential or Django key that was previously committed to source control.
 
 The root and backend `.gitignore` files exclude environment files, local databases, local virtual environments, uploaded media, and frontend build/dependency output. The frontend's `frontend/app/.env` is loaded automatically by Create React App and points Axios to the local Django server. These local files are not deployed; configure Render and Vercel environment variables separately.
 
@@ -185,7 +174,7 @@ npm run build
 
 ## Production deployment (Render + Vercel)
 
-Deployment is configured for a Django API on Render and the React app in `frontend/app` on Vercel. No live deployment URLs are committed: create the services first, then use their actual URLs in the environment variables below. Django deliberately refuses to start in production without PostgreSQL, Cloudinary, and SMTP credentials.
+Deployment is configured for a Django API on Render and the React app in `frontend/app` on Vercel. No live deployment URLs are committed: create the services first, then use their actual URLs in the environment variables below. Django deliberately refuses to start in production without PostgreSQL, Cloudinary, and Resend email configuration.
 
 ### 1. Prepare Render PostgreSQL and backend
 
@@ -206,12 +195,8 @@ Deployment is configured for a Django API on Render and the React app in `fronte
 | `CLOUDINARY_CLOUD_NAME` | Cloudinary account cloud name. |
 | `CLOUDINARY_API_KEY` | Cloudinary API key. |
 | `CLOUDINARY_API_SECRET` | Cloudinary API secret; store only in Render's secret environment settings. |
-| `EMAIL_HOST` | SMTP host (defaults to `smtp.gmail.com`). |
-| `EMAIL_PORT` | SMTP port (defaults to `587`). |
-| `EMAIL_USE_TLS` | `True` for STARTTLS on port 587. |
-| `EMAIL_HOST_USER` | SMTP account used for activation email. |
-| `EMAIL_HOST_PASSWORD` | SMTP password/app password; store only in Render's secret environment settings. |
-| `DEFAULT_FROM_EMAIL` | Sender address accepted by the SMTP provider. |
+| `RESEND_API_KEY` | Resend API key; store only in Render's secret environment settings. |
+| `DEFAULT_FROM_EMAIL` | Sender address on a domain verified with Resend, for example `noreply@your-verified-domain.com`. |
 
 The existing `DJANGO_SECRET_KEY`, `DJANGO_DEBUG`, and `DJANGO_ALLOWED_HOSTS` names remain supported for compatibility; use `SECRET_KEY`, `DEBUG`, and `ALLOWED_HOSTS` for new deployments. Production enables HTTPS redirects, secure cookies, HSTS, and PostgreSQL SSL. The frontend URL is public and belongs in CORS settings; none of these backend secrets belong in Vercel.
 
@@ -252,12 +237,12 @@ Product `ImageField` values in SQLite refer to local files, not embedded image d
 
 ### Troubleshooting
 
-- **Render exits before starting:** confirm `SECRET_KEY`, `DATABASE_URL`, all three Cloudinary variables, and SMTP user/password are present; check Render build/start logs and that the service root is `backend`.
+- **Render exits before starting:** confirm `SECRET_KEY`, `DATABASE_URL`, all three Cloudinary variables, `RESEND_API_KEY`, and `DEFAULT_FROM_EMAIL` are present; check Render build/start logs and that the service root is `backend`.
 - **Database connection fails:** use the PostgreSQL internal URL for Render-to-Render traffic. For a one-off local fixture import, use the external URL and ensure the database/network permits your IP. Never run `migrate` against SQLite expecting it to populate PostgreSQL.
 - **Static files or admin styles are missing:** confirm `collectstatic` completed successfully during the Render build.
 - **Images are broken:** check Cloudinary credentials, ensure every pre-existing image was uploaded with a matching public ID, and verify that old order-item URL snapshots do not still point to local `/images/` paths.
 - **Browser reports CORS errors or API requests hit Vercel:** set the exact `REACT_APP_API_URL` origin (without `/api`), rebuild Vercel, and allow the deployed frontend origin in Render's CORS settings.
-- **Activation emails are not delivered:** verify the SMTP host, port, TLS mode, sender, and provider app password. Production requires SMTP credentials; the console email backend is only used in development.
+- **Activation emails are not delivered:** check the Render logs for the Resend HTTP status, confirm `RESEND_API_KEY` is valid and `DEFAULT_FROM_EMAIL` uses a verified sender domain, and check delivery/suppression details in Resend. Production does not fall back to console email; local development without a Resend key prints the activation message to the console.
 - **Nested routes return 404 after refresh:** confirm Vercel is using `frontend/app` as its root and that its `vercel.json` rewrite was included in the deployment.
 
 ## 🎥 Project Demo
@@ -270,7 +255,7 @@ Watch the complete application demo below:
 
 - **Untrusted checkout data:** Prices and totals now come from database products, with validation and atomic stock/order persistence.
 - **Broken admin boundaries:** Staff-only operations are enforced in the API, not just by UI visibility.
-- **Credential/configuration exposure:** Secret key and SMTP settings are environment-driven; CORS and hosts are explicit.
+- **Credential/configuration exposure:** Django and Resend keys are environment-driven; CORS and hosts are explicit.
 - **Inconsistent browser state:** Order success now clears both Redux cart state and local storage.
 - **Integration mismatches:** Order delivery, upload authorization/response, route protection, and backend error messages are aligned with the API.
 
@@ -283,7 +268,7 @@ Watch the complete application demo below:
 
 ## Security notes
 
-The API validates JWTs using Simple JWT and does not trust UI route guards as authorization. Production requires a private `SECRET_KEY`, debug disabled, restricted hosts/origins, HTTPS, PostgreSQL, Cloudinary, and SMTP. Rotate any credentials previously present in source. Browser JWTs are stored in local storage, so production deployments should pair this with a robust XSS prevention strategy and evaluate an HttpOnly-cookie token architecture.
+The API validates JWTs using Simple JWT and does not trust UI route guards as authorization. Production requires a private `SECRET_KEY`, debug disabled, restricted hosts/origins, HTTPS, PostgreSQL, Cloudinary, and Resend email configuration. Rotate any credentials previously present in source. Browser JWTs are stored in local storage, so production deployments should pair this with a robust XSS prevention strategy and evaluate an HttpOnly-cookie token architecture.
 
 
 >>**Note:** This application was developed for learning purposes as part of my full-stack development journey. AI tools were used for assistance with the frontend theme and UI design.

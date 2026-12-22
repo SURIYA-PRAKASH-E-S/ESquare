@@ -9,6 +9,25 @@ USER_LOGOUT,USER_LIST_REQUEST, USER_LIST_SUCCESS, USER_LIST_FAIL,
 import axios from "axios";
 import { clearSessionOnUnauthorized } from "./session";
 
+const getRequestError = (error, fallback) => {
+    const data = error.response?.data;
+    if (typeof data?.detail === "string") return data.detail;
+    if (Array.isArray(data?.detail)) return data.detail.join(" ");
+    if (typeof data?.message === "string") return data.message;
+    if (data && typeof data === "object") {
+        const fieldErrors = Object.entries(data)
+            .map(([field, messages]) => {
+                const details = Array.isArray(messages) ? messages.join(" ") : messages;
+                return typeof details === "string" ? `${field}: ${details}` : "";
+            })
+            .filter(Boolean);
+        if (fieldErrors.length) return fieldErrors.join(" ");
+    }
+    if (error.request) return "Unable to reach the server. Check your connection and try again.";
+    if (error.response?.status >= 500) return "The server could not complete your request. Please try again later.";
+    return fallback;
+};
+
 export const signup = (fname,lname,email,password) => async (dispatch) => {
     try {
         dispatch({ type: USER_SIGNUP_REQUEST });
@@ -21,10 +40,9 @@ export const signup = (fname,lname,email,password) => async (dispatch) => {
         
         dispatch({ type: USER_SIGNUP_SUCCESS, payload: data, });
     } catch (error) {
-        
         dispatch({ 
             type: USER_SIGNUP_FAIL, 
-            payload: error.response && (error.response.data.detail || error.response.data.message) ? error.response.data.detail || error.response.data.message : error.message, 
+            payload: getRequestError(error, "Registration failed. Please check your details and try again."),
         });
     }
 };
@@ -44,10 +62,9 @@ export const login = (email, password) => async (dispatch) => {
 
         dispatch({ type: USER_LOGIN_SUCCESS, payload: data, });
     } catch (error) {
-        
         dispatch({ 
             type: USER_LOGIN_FAIL, 
-            payload: error.response && (error.response.data.detail || error.response.data.message) ? error.response.data.detail || error.response.data.message : error.message, 
+            payload: getRequestError(error, "Unable to sign in. Check your email and password."),
         });
     }
 }

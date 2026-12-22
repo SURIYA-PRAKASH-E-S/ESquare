@@ -71,6 +71,8 @@ has_cloudinary_credentials = all(
     CLOUDINARY_STORAGE[name]
     for name in ("CLOUD_NAME", "API_KEY", "API_SECRET")
 )
+RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "").strip()
+DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "webmaster@localhost").strip()
 
 if not DEBUG:
     missing_settings = []
@@ -78,16 +80,14 @@ if not DEBUG:
         missing_settings.append("DATABASE_URL")
     if not CORS_ALLOWED_ORIGINS:
         missing_settings.append("CORS_ALLOWED_ORIGINS")
+    if not RESEND_API_KEY:
+        missing_settings.append("RESEND_API_KEY")
+    if not DEFAULT_FROM_EMAIL:
+        missing_settings.append("DEFAULT_FROM_EMAIL")
     if not has_cloudinary_credentials:
         missing_settings.extend(
             name
             for name in ("CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET")
-            if not os.environ.get(name)
-        )
-    if not os.environ.get("EMAIL_HOST_USER") or not os.environ.get("EMAIL_HOST_PASSWORD"):
-        missing_settings.extend(
-            name
-            for name in ("EMAIL_HOST_USER", "EMAIL_HOST_PASSWORD")
             if not os.environ.get(name)
         )
     if missing_settings:
@@ -259,17 +259,11 @@ USE_I18N = True
 USE_TZ = True
 
 
-EMAIL_HOST = os.environ.get("EMAIL_HOST", "smtp.gmail.com")
-EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
-EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
-EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "587"))
-EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS", "True").lower() in ("1", "true", "yes")
 EMAIL_BACKEND = (
-    "django.core.mail.backends.smtp.EmailBackend"
-    if EMAIL_HOST_USER and EMAIL_HOST_PASSWORD
+    "app.email.ResendEmailBackend"
+    if RESEND_API_KEY and DEFAULT_FROM_EMAIL
     else "django.core.mail.backends.console.EmailBackend"
 )
-DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", EMAIL_HOST_USER or "webmaster@localhost")
 SECURE_CONTENT_TYPE_NOSNIFF = True
 X_FRAME_OPTIONS = "DENY"
 SESSION_COOKIE_SECURE = not DEBUG

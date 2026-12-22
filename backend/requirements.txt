@@ -10,3 +10,4 @@ whitenoise==6.9.0
 cloudinary==1.44.1
 django-cloudinary-storage==0.3.0
 python-dotenv==1.1.1
+requests==2.34.2
