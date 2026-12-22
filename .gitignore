@@ -8,5 +8,7 @@ venv/
 myenv/
 *.sqlite3
 backend/ecommerce/project/static/images/*
+backend/ecommerce/project/staticfiles/
+esquare-data.json
 frontend/app/node_modules/
 frontend/app/build/

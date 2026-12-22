@@ -1,0 +1,10 @@
+.env
+.env.*
+!.env.example
+.venv/
+venv/
+myenv/
+__pycache__/
+*.py[cod]
+*.sqlite3
+staticfiles/
