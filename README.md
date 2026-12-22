@@ -191,7 +191,7 @@ Deployment is configured for a Django API on Render and the React app in `fronte
 
 1. Back up `backend\ecommerce\project\db.sqlite3` and the local images before changing environments. The Render PostgreSQL database is separate: `migrate` creates its schema and does not copy, delete, or reset the SQLite database.
 2. Create a PostgreSQL database in Render. In the Django Web Service, set `DATABASE_URL` to that database's **internal** connection URL (or link the database using Render's environment-variable reference). Render supplies `RENDER_EXTERNAL_HOSTNAME`; the settings add it to `ALLOWED_HOSTS`.
-3. Create a Render Web Service from this repository and set its **Root Directory** to `backend`.
+3. Create a Render Web Service from this repository and set its **Root Directory** to `backend`. The repository `.python-version` pins the service to Python `3.14.10`.
 4. Set **Build Command** to `bash build.sh` and **Start Command** to `cd ecommerce/project && gunicorn project.wsgi:application --bind 0.0.0.0:$PORT`.
 5. Add the environment variables below in the Render service dashboard before the first build. Use the exact Vercel production origin, with no trailing slash, for the CORS/CSRF origins.
 
