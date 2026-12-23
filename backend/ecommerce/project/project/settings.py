@@ -71,8 +71,8 @@ has_cloudinary_credentials = all(
     CLOUDINARY_STORAGE[name]
     for name in ("CLOUD_NAME", "API_KEY", "API_SECRET")
 )
-RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "").strip()
-RESEND_ACTIVATION_TEMPLATE_ID = os.environ.get("RESEND_ACTIVATION_TEMPLATE_ID", "").strip()
+GMAIL_SCRIPT_URL = os.environ.get("GMAIL_SCRIPT_URL", "").strip()
+GMAIL_SCRIPT_SECRET = os.environ.get("GMAIL_SCRIPT_SECRET", "").strip()
 DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "webmaster@localhost").strip()
 
 if not DEBUG:
@@ -81,12 +81,10 @@ if not DEBUG:
         missing_settings.append("DATABASE_URL")
     if not CORS_ALLOWED_ORIGINS:
         missing_settings.append("CORS_ALLOWED_ORIGINS")
-    if not RESEND_API_KEY:
-        missing_settings.append("RESEND_API_KEY")
-    if not RESEND_ACTIVATION_TEMPLATE_ID:
-        missing_settings.append("RESEND_ACTIVATION_TEMPLATE_ID")
-    if not DEFAULT_FROM_EMAIL:
-        missing_settings.append("DEFAULT_FROM_EMAIL")
+    if not GMAIL_SCRIPT_URL:
+        missing_settings.append("GMAIL_SCRIPT_URL")
+    if not GMAIL_SCRIPT_SECRET:
+        missing_settings.append("GMAIL_SCRIPT_SECRET")
     if not has_cloudinary_credentials:
         missing_settings.extend(
             name
@@ -263,8 +261,8 @@ USE_TZ = True
 
 
 EMAIL_BACKEND = (
-    "app.email.ResendEmailBackend"
-    if RESEND_API_KEY and RESEND_ACTIVATION_TEMPLATE_ID and DEFAULT_FROM_EMAIL
+    "app.email.GmailScriptEmailBackend"
+    if GMAIL_SCRIPT_URL and GMAIL_SCRIPT_SECRET
     else "django.core.mail.backends.console.EmailBackend"
 )
 SECURE_CONTENT_TYPE_NOSNIFF = True

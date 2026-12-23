@@ -164,14 +164,53 @@ class CommerceAPITests(TestCase):
             }
             self.assertTrue({"authorization", "content-type"} <= allowed_headers)
 
-    def test_registration_email_provider_failure_does_not_create_account(self):
-        provider_response = Mock(status_code=422)
-        with override_settings(
-            EMAIL_BACKEND="app.email.ResendEmailBackend",
-            RESEND_API_KEY="test-resend-key",
-            RESEND_ACTIVATION_TEMPLATE_ID="test-template-id",
-            DEFAULT_FROM_EMAIL="noreply@example.com",
-        ), patch("app.email.requests.post", return_value=provider_response):
+    @override_settings(
+        EMAIL_BACKEND="app.email.GmailScriptEmailBackend",
+        GMAIL_SCRIPT_URL="https://script.example.test/macros/s/deployment/exec",
+        GMAIL_SCRIPT_SECRET="test-script-secret",
+    )
+    def test_registration_sends_activation_email_through_gmail_script(self):
+        provider_response = Mock(status_code=200)
+        provider_response.json.return_value = {"ok": True}
+        with patch("app.email.requests.post", return_value=provider_response) as send_email:
+            response = self.client.post(
+                reverse("register"),
+                self.registration_payload(),
+                format="json",
+            )
+
+        self.assertEqual(response.status_code, 201)
+        user = User.objects.get(email="new@example.com")
+        self.assertFalse(user.is_active)
+        request_args = send_email.call_args
+        self.assertEqual(
+            request_args.args[0],
+            "https://script.example.test/macros/s/deployment/exec",
+        )
+        payload = request_args.kwargs["json"]
+        self.assertEqual(
+            set(payload),
+            {"secret", "to", "subject", "html"},
+        )
+        self.assertEqual(payload["secret"], "test-script-secret")
+        self.assertEqual(payload["to"], "new@example.com")
+        self.assertEqual(payload["subject"], "Activate your account")
+        self.assertIn("Activate account", payload["html"])
+        self.assertIn("Hi New,", payload["html"])
+        self.assertIn("http://testserver/api/activate/", payload["html"])
+        self.assertEqual(request_args.kwargs["timeout"], (5, 20))
+        self.assertTrue(request_args.kwargs["allow_redirects"])
+
+    @override_settings(
+        EMAIL_BACKEND="app.email.GmailScriptEmailBackend",
+        GMAIL_SCRIPT_URL="https://script.example.test/macros/s/deployment/exec",
+        GMAIL_SCRIPT_SECRET="test-script-secret",
+    )
+    def test_registration_rejection_rolls_back_account(self):
+        provider_response = Mock(status_code=403)
+        with patch(
+            "app.email.requests.post", return_value=provider_response
+        ), self.assertLogs("app.views", level="WARNING") as captured_logs:
             response = self.client.post(
                 reverse("register"),
                 self.registration_payload(),
@@ -181,124 +220,43 @@ class CommerceAPITests(TestCase):
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.data["code"], "email_delivery_failed")
         self.assertFalse(User.objects.filter(email="new@example.com").exists())
+        logged_messages = "\n".join(captured_logs.output)
+        self.assertNotIn("test-script-secret", logged_messages)
+        self.assertNotIn("https://script.example.test", logged_messages)
 
-    def test_registration_timeout_rolls_back_and_retry_succeeds(self):
-        provider_response = Mock(status_code=200)
-        provider_response.json.return_value = {"id": "email-id"}
-        with override_settings(
-            EMAIL_BACKEND="app.email.ResendEmailBackend",
-            RESEND_API_KEY="test-resend-key",
-            RESEND_ACTIVATION_TEMPLATE_ID="test-template-id",
-            DEFAULT_FROM_EMAIL="noreply@example.com",
-        ), patch("app.email.requests.post", side_effect=requests.Timeout):
-            failed = self.client.post(
+    @override_settings(
+        EMAIL_BACKEND="app.email.GmailScriptEmailBackend",
+        GMAIL_SCRIPT_URL="https://script.example.test/macros/s/deployment/exec",
+        GMAIL_SCRIPT_SECRET="test-script-secret",
+    )
+    def test_registration_timeout_rolls_back_account(self):
+        with patch("app.email.requests.post", side_effect=requests.Timeout):
+            response = self.client.post(
                 reverse("register"),
                 self.registration_payload(),
                 format="json",
             )
 
-        self.assertEqual(failed.status_code, 503)
+        self.assertEqual(response.status_code, 503)
         self.assertFalse(User.objects.filter(email="new@example.com").exists())
 
-        with override_settings(
-            EMAIL_BACKEND="app.email.ResendEmailBackend",
-            RESEND_API_KEY="test-resend-key",
-            RESEND_ACTIVATION_TEMPLATE_ID="test-template-id",
-            DEFAULT_FROM_EMAIL="noreply@example.com",
-        ), patch("app.email.requests.post", return_value=provider_response) as send_email:
-            retried = self.client.post(
+    @override_settings(
+        EMAIL_BACKEND="app.email.GmailScriptEmailBackend",
+        GMAIL_SCRIPT_URL="https://script.example.test/macros/s/deployment/exec",
+        GMAIL_SCRIPT_SECRET="test-script-secret",
+    )
+    def test_registration_invalid_provider_json_rolls_back_account(self):
+        provider_response = Mock(status_code=200)
+        provider_response.json.side_effect = ValueError("invalid JSON")
+        with patch("app.email.requests.post", return_value=provider_response):
+            response = self.client.post(
                 reverse("register"),
                 self.registration_payload(),
                 format="json",
             )
 
-        self.assertEqual(retried.status_code, 201)
-        self.assertFalse(User.objects.get(email="new@example.com").is_active)
-        self.assertEqual(send_email.call_args.kwargs["timeout"], (3.05, 10))
-        payload = send_email.call_args.kwargs["json"]
-        self.assertEqual(set(payload), {"from", "to", "subject", "template"})
-        self.assertEqual(payload["from"], "noreply@example.com")
-        self.assertEqual(payload["to"], ["new@example.com"])
-        self.assertEqual(payload["subject"], "Activate your account")
-        self.assertEqual(payload["template"]["id"], "test-template-id")
-        self.assertEqual(
-            payload["template"]["variables"]["USER_FIRST_NAME"],
-            "New",
-        )
-        self.assertTrue(
-            payload["template"]["variables"]["ACTIVATION_URL"].startswith(
-                "http://testserver/api/activate/"
-            )
-        )
-        self.assertFalse({"html", "text", "react"} & set(payload))
-
-    def test_registration_retries_email_for_existing_inactive_account(self):
-        inactive_user = User.objects.create_user(
-            username="new@example.com",
-            email="new@example.com",
-            password="OriginalPass123!",
-            first_name="Original",
-            is_active=False,
-        )
-        rejected_response = Mock(status_code=403)
-        rejected_response.json.return_value = {
-            "name": "validation_error",
-            "message": "Sender is not verified for customer@example.com; key test-resend-key",
-        }
-        success_response = Mock(status_code=200)
-        success_response.json.return_value = {"id": "email-id"}
-        resend_settings = {
-            "EMAIL_BACKEND": "app.email.ResendEmailBackend",
-            "RESEND_API_KEY": "test-resend-key",
-            "RESEND_ACTIVATION_TEMPLATE_ID": "test-template-id",
-            "DEFAULT_FROM_EMAIL": "noreply@example.com",
-        }
-
-        with override_settings(**resend_settings), patch(
-            "app.email.requests.post", return_value=rejected_response
-        ), self.assertLogs("app.email", level="WARNING") as captured_logs:
-            failed = self.client.post(
-                reverse("register"),
-                self.registration_payload(),
-                format="json",
-            )
-
-        self.assertEqual(failed.status_code, 503)
-        self.assertEqual(User.objects.filter(email="new@example.com").count(), 1)
-        inactive_user.refresh_from_db()
-        self.assertFalse(inactive_user.is_active)
-        self.assertEqual(inactive_user.first_name, "Original")
-
-        safe_log = "\n".join(captured_logs.output)
-        self.assertIn("HTTP 403", safe_log)
-        self.assertIn("validation_error", safe_log)
-        self.assertIn("[redacted-email]", safe_log)
-        self.assertIn("[redacted-key]", safe_log)
-        self.assertNotIn("customer@example.com", safe_log)
-        self.assertNotIn("test-resend-key", safe_log)
-
-        with override_settings(**resend_settings), patch(
-            "app.email.requests.post", return_value=success_response
-        ) as send_email:
-            retried = self.client.post(
-                reverse("register"),
-                self.registration_payload(),
-                format="json",
-            )
-
-        self.assertEqual(retried.status_code, 200)
-        self.assertEqual(User.objects.filter(email="new@example.com").count(), 1)
-        inactive_user.refresh_from_db()
-        self.assertFalse(inactive_user.is_active)
-        self.assertEqual(inactive_user.first_name, "Original")
-        self.assertTrue(send_email.called)
-        request_args = send_email.call_args
-        self.assertEqual(request_args.args[0], "https://api.resend.com/emails")
-        self.assertEqual(
-            request_args.kwargs["headers"]["Authorization"],
-            "Bearer test-resend-key",
-        )
-        self.assertEqual(request_args.kwargs["json"]["to"], ["new@example.com"])
+        self.assertEqual(response.status_code, 503)
+        self.assertFalse(User.objects.filter(email="new@example.com").exists())
 
     def test_invalid_activation_token_does_not_activate_account(self):
         response = self.client.post(
