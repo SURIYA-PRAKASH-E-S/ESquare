@@ -28,7 +28,7 @@ function OrderScreen() {
     : '0.00'
 
   useEffect(() => {
-    if(!userInfo){
+    if(!userInfo?.token){
       navigate('/login')
     } 
     else {
@@ -159,7 +159,7 @@ function OrderScreen() {
             </ListGroup.Item>
           </ListGroup>
           {loadingDeliver && <Loader />}
-          {userInfo && userInfo.isAdmin && !order.isDelivered && (
+          {userInfo?.token && userInfo.isAdmin && !order.isDelivered && (
             <ListGroup.Item>
               <Button type='button' className='btn btn-block' onClick={deliverHandler}>
                 Mark As Delivered

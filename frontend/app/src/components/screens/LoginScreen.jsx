@@ -65,7 +65,7 @@ export default function LoginScreen() {
   };
 
    useEffect(() => {
-    if (userInfo) {
+    if (userInfo?.token) {
       navigate(redirect);
     }
   }, [userInfo, navigate,redirect]);

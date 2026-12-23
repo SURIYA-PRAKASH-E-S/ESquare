@@ -72,6 +72,7 @@ has_cloudinary_credentials = all(
     for name in ("CLOUD_NAME", "API_KEY", "API_SECRET")
 )
 RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "").strip()
+RESEND_ACTIVATION_TEMPLATE_ID = os.environ.get("RESEND_ACTIVATION_TEMPLATE_ID", "").strip()
 DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "webmaster@localhost").strip()
 
 if not DEBUG:
@@ -82,6 +83,8 @@ if not DEBUG:
         missing_settings.append("CORS_ALLOWED_ORIGINS")
     if not RESEND_API_KEY:
         missing_settings.append("RESEND_API_KEY")
+    if not RESEND_ACTIVATION_TEMPLATE_ID:
+        missing_settings.append("RESEND_ACTIVATION_TEMPLATE_ID")
     if not DEFAULT_FROM_EMAIL:
         missing_settings.append("DEFAULT_FROM_EMAIL")
     if not has_cloudinary_credentials:
@@ -261,7 +264,7 @@ USE_TZ = True
 
 EMAIL_BACKEND = (
     "app.email.ResendEmailBackend"
-    if RESEND_API_KEY and DEFAULT_FROM_EMAIL
+    if RESEND_API_KEY and RESEND_ACTIVATION_TEMPLATE_ID and DEFAULT_FROM_EMAIL
     else "django.core.mail.backends.console.EmailBackend"
 )
 SECURE_CONTENT_TYPE_NOSNIFF = True

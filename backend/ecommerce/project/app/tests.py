@@ -169,6 +169,7 @@ class CommerceAPITests(TestCase):
         with override_settings(
             EMAIL_BACKEND="app.email.ResendEmailBackend",
             RESEND_API_KEY="test-resend-key",
+            RESEND_ACTIVATION_TEMPLATE_ID="test-template-id",
             DEFAULT_FROM_EMAIL="noreply@example.com",
         ), patch("app.email.requests.post", return_value=provider_response):
             response = self.client.post(
@@ -187,6 +188,7 @@ class CommerceAPITests(TestCase):
         with override_settings(
             EMAIL_BACKEND="app.email.ResendEmailBackend",
             RESEND_API_KEY="test-resend-key",
+            RESEND_ACTIVATION_TEMPLATE_ID="test-template-id",
             DEFAULT_FROM_EMAIL="noreply@example.com",
         ), patch("app.email.requests.post", side_effect=requests.Timeout):
             failed = self.client.post(
@@ -201,6 +203,7 @@ class CommerceAPITests(TestCase):
         with override_settings(
             EMAIL_BACKEND="app.email.ResendEmailBackend",
             RESEND_API_KEY="test-resend-key",
+            RESEND_ACTIVATION_TEMPLATE_ID="test-template-id",
             DEFAULT_FROM_EMAIL="noreply@example.com",
         ), patch("app.email.requests.post", return_value=provider_response) as send_email:
             retried = self.client.post(
@@ -212,7 +215,22 @@ class CommerceAPITests(TestCase):
         self.assertEqual(retried.status_code, 201)
         self.assertFalse(User.objects.get(email="new@example.com").is_active)
         self.assertEqual(send_email.call_args.kwargs["timeout"], (3.05, 10))
-        self.assertIn("html", send_email.call_args.kwargs["json"])
+        payload = send_email.call_args.kwargs["json"]
+        self.assertEqual(set(payload), {"from", "to", "subject", "template"})
+        self.assertEqual(payload["from"], "noreply@example.com")
+        self.assertEqual(payload["to"], ["new@example.com"])
+        self.assertEqual(payload["subject"], "Activate your account")
+        self.assertEqual(payload["template"]["id"], "test-template-id")
+        self.assertEqual(
+            payload["template"]["variables"]["USER_FIRST_NAME"],
+            "New",
+        )
+        self.assertTrue(
+            payload["template"]["variables"]["ACTIVATION_URL"].startswith(
+                "http://testserver/api/activate/"
+            )
+        )
+        self.assertFalse({"html", "text", "react"} & set(payload))
 
     def test_registration_retries_email_for_existing_inactive_account(self):
         inactive_user = User.objects.create_user(
@@ -232,6 +250,7 @@ class CommerceAPITests(TestCase):
         resend_settings = {
             "EMAIL_BACKEND": "app.email.ResendEmailBackend",
             "RESEND_API_KEY": "test-resend-key",
+            "RESEND_ACTIVATION_TEMPLATE_ID": "test-template-id",
             "DEFAULT_FROM_EMAIL": "noreply@example.com",
         }
 

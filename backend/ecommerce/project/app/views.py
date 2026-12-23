@@ -118,9 +118,10 @@ def _send_activation_email(request, user):
     uid = urlsafe_base64_encode(force_bytes(user.pk))
     token = generate_token.make_token(user)
     activation_path = f"/api/activate/{uid}/{token}/"
+    activation_url = request.build_absolute_uri(activation_path)
     message = render_to_string('activate_account.html', {
         'user': user,
-        'activation_url': request.build_absolute_uri(activation_path),
+        'activation_url': activation_url,
         'uid': uid,
         'token': token,
     })
@@ -131,6 +132,10 @@ def _send_activation_email(request, user):
         to=[user.email],
     )
     email_message.content_subtype = 'html'
+    email_message.template_variables = {
+        "USER_FIRST_NAME": user.first_name,
+        "ACTIVATION_URL": activation_url,
+    }
     if not email_message.send(fail_silently=False):
         raise EmailDeliveryError("provider did not accept the activation email")
 

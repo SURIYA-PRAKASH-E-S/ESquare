@@ -74,7 +74,7 @@ export default function SignupScreen() {
   };
 
   useEffect(() => {
-    if (userInfo) {
+    if (userInfo?.details) {
       setMessage(userInfo.details);
     }
   }, [userInfo]);

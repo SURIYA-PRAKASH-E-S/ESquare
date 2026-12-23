@@ -26,7 +26,8 @@ class ResendEmailBackend(BaseEmailBackend):
             return 0
 
         api_key = getattr(settings, "RESEND_API_KEY", "")
-        if not api_key or not settings.DEFAULT_FROM_EMAIL:
+        template_id = getattr(settings, "RESEND_ACTIVATION_TEMPLATE_ID", "")
+        if not api_key or not settings.DEFAULT_FROM_EMAIL or not template_id:
             raise EmailDeliveryError("email configuration is missing")
 
         sent_count = 0
@@ -43,11 +44,19 @@ class ResendEmailBackend(BaseEmailBackend):
         return sent_count
 
     def _send_message(self, message, api_key):
+        template_id = getattr(settings, "RESEND_ACTIVATION_TEMPLATE_ID", "")
+        template_variables = getattr(message, "template_variables", None)
+        if not template_id or not isinstance(template_variables, dict):
+            raise EmailDeliveryError("email template configuration is missing")
+
         payload = {
             "from": message.from_email or settings.DEFAULT_FROM_EMAIL,
             "to": message.recipients(),
             "subject": message.subject,
-            "html" if message.content_subtype == "html" else "text": message.body,
+            "template": {
+                "id": template_id,
+                "variables": template_variables,
+            },
         }
         try:
             response = requests.post(

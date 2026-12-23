@@ -12,11 +12,12 @@ jest.mock('axios', () => ({
   post: jest.fn(),
 }));
 
-const createStore = () => configureStore({
+const createStore = (preloadedState) => configureStore({
   reducer: {
     userLogin: userLoginReducers,
     userSignup: userSignupReducers,
   },
+  preloadedState,
 });
 
 const fillSignupForm = () => {
@@ -151,6 +152,22 @@ test('login displays an invalid-credentials response', async () => {
 
   expect(await screen.findByText('Invalid email or password.')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Sign in' })).toBeEnabled();
+});
+
+test('login stays open when user info has no token', () => {
+  render(
+    <Provider store={createStore({ userLogin: { userInfo: {} }, userSignup: {} })}>
+      <MemoryRouter initialEntries={['/login']}>
+        <Routes>
+          <Route path="/login" element={<LoginScreen />} />
+          <Route path="/" element={<h1>Home</h1>} />
+        </Routes>
+      </MemoryRouter>
+    </Provider>
+  );
+
+  expect(screen.getByRole('heading', { name: 'Sign in to ESquare' })).toBeInTheDocument();
+  expect(screen.queryByRole('heading', { name: 'Home' })).not.toBeInTheDocument();
 });
 
 test('successful login stores JWT response and follows the requested redirect', async () => {
